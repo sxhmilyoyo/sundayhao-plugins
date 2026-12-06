@@ -61,6 +61,9 @@ as nothing, as it does for anything sent.
 Plain frame lines, one bullet per rung, empty rungs skipped except Next steps, which reads
 `none` when nothing is pending; several next steps become indented sub-bullets, each opening
 with who holds it (`you:`, `me, on your word:`, `pending:`, `blocked:`).
+A `you:` line that holds a decision records it and does not ask it: the rule tells the
+session to ask it in an `AskUserQuestion` dialog in the same turn, unless its own
+instructions name another route or rule a dialog out.
 
 ## Develop
 

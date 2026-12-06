@@ -137,6 +137,19 @@ describe('system prompt', () => {
     expect(section?.text).toContain('▤ Debrief')
   })
 
+  test('the rule sends a decision of the person\'s to a dialog', async ($, on) => {
+    core(on)
+    const r = await $.prompt.compose(COMPOSE)
+    const text = r.sections[r.sections.length - 1]?.text ?? ''
+    expect(text).toContain('it does not ask it')
+    expect(text).toContain('AskUserQuestion')
+    expect(text).toContain('in the same turn')
+    expect(text).toContain('asked below')
+    expect(text).toContain('another route for an ask')
+    expect(text).toContain('rule a dialog out')
+    expect(text).toContain('A "you:" line that holds a decision records it; it does not ask it. Ask the decision in the same turn with the AskUserQuestion tool, one question per dialog, and write "asked below" on its line; a decision that waits behind that dialog reads "asked next". Once the dialogs are answered, the turn still ends with the block, brought up to date, as the last thing in the final message. Where this session\'s instructions name another route for an ask (a dispatcher, a lead) or rule a dialog out, follow them instead and name the route on the line.')
+  })
+
   test('leaves a print or bare prompt alone', async ($, on) => {
     core(on)
     const r = await $.prompt.compose({ ...COMPOSE, traits: ['print'] })
