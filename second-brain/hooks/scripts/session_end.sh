@@ -400,7 +400,7 @@ DOCS_DIR="$SESSION_FOLDER/docs"
 if [ -d "$DOCS_DIR" ]; then
     ARTIFACTS=""
     while IFS= read -r doc_file; do
-        doc_name=$(basename "$doc_file" .md)
+        doc_name=${doc_file##*/}; doc_name=${doc_name%.md}
         ARTIFACTS="${ARTIFACTS}\n- [[${doc_name}]]"
     done < <(find "$DOCS_DIR" -name "*.md" -type f 2>/dev/null | sort)
     [ -n "$ARTIFACTS" ] && BODY="$BODY\n\n## Generated Artifacts${ARTIFACTS}"
@@ -427,7 +427,7 @@ if [ -d "$MEMORY_DIR" ]; then
     MEMORY_FILES=""
     for mem_file in "$MEMORY_DIR"/*.md; do
         [ -f "$mem_file" ] || continue
-        mem_name=$(basename "$mem_file" .md)
+        mem_name=${mem_file##*/}; mem_name=${mem_name%.md}
         MEMORY_FILES="${MEMORY_FILES}\n- [[${mem_name}]]"
     done
     [ -n "$MEMORY_FILES" ] && BODY="$BODY\n\n## Memory Snapshot${MEMORY_FILES}"

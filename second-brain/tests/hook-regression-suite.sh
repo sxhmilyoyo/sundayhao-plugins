@@ -3293,6 +3293,42 @@ chk "one grep takes the files of one title search"               "$(grep -c -- '
 chk "and no snapshot copy is among them" \
     "$(grep -- '-l \^title: ' "$GL60" | grep -c -F -- 's60/memory/')|$(grep -- '-l \^title: ' "$GL60" | grep -c -F -- 's60/docs/memory/Delta.md')" "0|7"
 
+echo "== 61. the end hook starts no process for each memory or docs file =="
+# The note lists every memory and docs file, and the loops that built those lists ran basename once for
+# each file. A project here holds 533 memory files, and on the clouddesk at load ~100 one basename cost
+# 41 ms, so the lists alone outran the 5-second SessionEnd budget and the hook was cancelled before it
+# wrote the note (2026-12-07). Counted rather than timed, as in case 33: a stub for each external command
+# the hook can run records the call, and an exit with 40 more memory files and 20 more docs must start as
+# many processes as one without them. The names keep their inner dots and spaces, as basename left them.
+B61="$ROOT/bin61"; L61="$ROOT/calls61.log"; MS61="$H/.claude/projects/-tmp-mapped/memory"
+mkdir -p "$B61"
+for c in basename dirname sed awk tr cut grep head tail wc cat sort find tac jq date git mkdir cp mv rm stat ls; do
+    r=$(command -v "$c") || continue
+    printf '%s\n' '#!/bin/sh' "echo $c >> \"\$CALLS61_LOG\"" "exec $r \"\$@\"" > "$B61/$c"
+    chmod +x "$B61/$c"
+done
+e61(){ # $1=id $2=extra memory files $3=extra docs; prints how many processes the exit started
+    local id="$1" tp="$H/.claude/projects/proj/$1.jsonl" f i
+    rm -rf "$MS61"; mkdir -p "$MS61"
+    printf 'm\n' > "$MS61/a.b.md"; printf 'm\n' > "$MS61/with space.md"
+    for i in $(seq 1 "$2"); do printf 'm\n' > "$MS61/m$i.md"; done
+    turns "$tp" 9; start "$id" startup "count-$2" /tmp/mapped >/dev/null
+    f="$KB/_sessions/$TODAY/$id"; mkdir -p "$f/docs"; printf 'd\n' > "$f/docs/x.y.md"
+    for i in $(seq 1 "$3"); do printf 'd\n' > "$f/docs/d$i.md"; done
+    : > "$L61"
+    endrun x "$tp" prompt_input_exit PATH="$B61:$PATH" CALLS61_LOG="$L61"
+    wc -l < "$L61" | tr -d ' '
+}
+P61A=aaaaaaaa-0000-0000-0000-000000000061; P61B=aaaaaaaa-0000-0000-0000-000000000062
+N61A=$(e61 $P61A 0 0); N61B=$(e61 $P61B 40 20)
+F61="$KB/_sessions/$TODAY/$P61B/session.md"
+chk "the stubs see the exit's processes" "$([ "${N61A:-0}" -gt 0 ] && echo yes || echo no)" "yes"
+chk "40 more memory files and 20 more docs start no more processes" "$N61B" "$N61A"
+chk "every memory file and doc is still listed" "$(grep -c '^- \[\[' "$F61")" "63"
+chk "a name keeps its inner dot and its space" \
+    "$(grep -c -x -F -e '- [[a.b]]' -e '- [[with space]]' -e '- [[x.y]]' "$F61")" "3"
+rm -rf "$MS61"
+
 # The tripwire once more, after the last case that could reach it: case 36 runs before the
 # ccfind cases and cases 48 to 51, the callers of herdr-app and hc.
 if [ -s "$TRIPWIRE" ]; then

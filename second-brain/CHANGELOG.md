@@ -7,6 +7,18 @@ For skill-specific changes, see the CHANGELOG.md in each skill's directory.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.27.2] - 2026-12-07
+
+### Fixed
+- **The end hook starts no process for each memory or docs file.** The note lists every memory and docs file, and
+  the loops that built those lists ran `basename` once for each file. A project with 533 memory files on a machine
+  at load ~100, where one `basename` cost 41 ms, took the hook past the 5-second SessionEnd budget. Claude Code then
+  cancelled it before it wrote the note: the exit printed `SessionEnd hook [...] failed: Hook cancelled`, and the
+  note kept its old `ended_at`, `duration_seconds` and lists. The recap request was not affected, because the hook
+  writes it first. The names are now cut with parameter expansion. Measured at load ~102 on a copy of a real
+  session with 531 memory files, the hook went from cancelled at 5.1 s to done in 1.9 to 2.7 s (4 runs of each).
+  Case 61 of the hook regression suite counts the processes an exit starts, so the guard does not depend on load.
+
 ## [2.27.1] - 2026-11-22
 
 ### Fixed
