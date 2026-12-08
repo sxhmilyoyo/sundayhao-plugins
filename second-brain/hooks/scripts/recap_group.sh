@@ -469,6 +469,9 @@ call_main() {
         "$([ -e "$STABLE" ] && printf '%s' "$STABLE" || printf '%s' "$SELF")" "$KEY" "$COMPLETE_AT")
     if [ -z "$HERE" ]; then
         host=$(terminal_host)
+        # Rex is a terminal host for one session's recap, not yet for a group's: a call from a
+        # pane of Rex is a call from a terminal no host owns.
+        [ "$host" = "rex" ] && host=none
         if [ "$host" = "herdr-tui" ] || [ ! -x "$(hc_bin)" ] \
            || { [ "$host" = "none" ] && [ "${#LABELS[@]}" -eq 0 ]; }; then
             answer 2 "needs a person: no terminal host here can start a session from outside a terminal, and $n_wait $([ "$n_wait" -eq 1 ] && echo "member waits" || echo "members wait") to be recapped; in a terminal of your own, run: $byhand"

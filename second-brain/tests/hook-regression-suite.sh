@@ -67,9 +67,12 @@ CFG
 # from any hc terminal that can find `herdr-app`, and this suite is usually run from one. So
 # `herdr-app` and `hc` get tripwires too, and $HC_TERMINAL_ID, the app's gate, is cleared
 # with the others below (cases 40b, 40c and 48 open it with stubs of their own).
+#
+# Rex too, since it became a terminal host: `rex` gets a tripwire, and every REX_ variable is
+# cleared below, so a run from a pane of Rex cannot type into the pane running it.
 mkdir -p "$ROOT/bin"
 TRIPWIRE="$ROOT/herdr-tripwire.log"
-for bin in herdr herdr-app hc; do
+for bin in herdr herdr-app hc rex; do
 cat > "$ROOT/bin/$bin" << TRIP
 #!/bin/bash
 printf 'REAL %s REACHED: %s\n' "$bin" "\$*" >> "$TRIPWIRE"
@@ -90,6 +93,11 @@ export HERDR_ENV= HERDR_PANE_ID= HERDR_TAB_ID= HERDR_WORKSPACE_ID= \
 # The Herdr app's gate is $HC_TERMINAL_ID. CCFIND_REPORT=labels would turn a pick into an hc
 # label on the caller's own terminal instead (case 40c).
 export HC_TERMINAL_ID= CCFIND_REPORT=
+# Rex's gate is $REX_BLOCK. Every REX_ variable goes, not only the gate: REX_BIN_DIR is an
+# absolute path to the real binary, which the tripwire on PATH cannot cover. REX_BLOCK is then
+# set empty, as the Herdr gates are; cases 62 and 63 open it with a stub of their own.
+for v in $(compgen -e); do case "$v" in REX_*) unset "$v" ;; esac; done
+export REX_BLOCK=
 # ── The recap markers are cleared for the same reason ────────────────────────────
 # Run from inside a recap session, this suite reported 8 false failures and said
 # nothing about why: 266 passed / 12 failed against 274 / 4 from an ordinary shell.
@@ -1087,6 +1095,8 @@ chk "the daemon socket is unreachable"   "${HERDR_SOCKET_PATH-MISSING}" ""
 chk "and the binary path is not handed over" "${HERDR_BIN_PATH-MISSING}" ""
 # The Herdr app's: from an hc terminal, ccfind would otherwise drive the real window.
 chk "and the Herdr app's gate is shut too"   "${HC_TERMINAL_ID-MISSING}${CCFIND_REPORT-MISSING}" ""
+# Rex's: the gate set empty and no other REX_ variable left, REX_BIN_DIR's path to the real binary among them.
+chk "and Rex's gate is shut too"             "${REX_BLOCK-MISSING}|$(env | grep -c '^REX_')" "|1"
 
 echo "== 37. a person can re-request a subject, and nothing automatic can =="
 # The status only moves forwards, so `requested`, `done` and `failed` are dead ends to the
@@ -2315,6 +2325,15 @@ chk "D5 without a host the command is printed"   "$(printf '%s' "$DOUT5" | grep 
 chk "D5 and nothing is started"                  "$(grep -c '' "$HCALLS")" "0"
 chk "D5 and the printed command names no PATH"   "$(printf '%s' "$DOUT5" | grep -c 'PATH=')" "0"
 
+# A pane of Rex is a terminal host for the recap, not yet for a delegate: launched from one, a delegate is
+# handed over as a command exactly as with no host. Taken for the Herdr TUI instead, it would split a pane.
+dset
+DOUT6=$(cd "$NH" && env HOME="$NH" PATH="$AB:$NH/.local/bin:$PATH" HERDR_ENV= HERDR_PANE_ID= HC_TERMINAL_ID= \
+    REX_BLOCK=block:01a2530f-3688-7891-85ea-dc09a904ac64 \
+    CLAUDE_CODE_SESSION_ID=f1111111-1111-1111-1111-111111111111 "$DL" review "Check x.rs only" 2>&1)
+chk "D6 from a pane of Rex the command is printed, as with no host" "$(printf '%s' "$DOUT6" | grep -c 'Run this in a new terminal')" "1"
+chk "D6 and nothing is started"                  "$(grep -c '' "$HCALLS")|$(grep -c '' "$NH/herdr-calls.log")" "0|0"
+
 # ── Recap groups (ADR-0013): cases 52 to 58 ──────────────────────────────────────
 # A vault and a home of their own, so nothing the earlier cases stamped is a member of a group here, and so
 # the group command's state folder, $HOME/.local/state/second-brain/groups, and the registry it reads,
@@ -2905,6 +2924,10 @@ greset; gmk ${D57}1 ${A57}01 ticket-one deferred G57 9; gmk ${D57}1 ${A57}02 tic
 GENV=("${GTUI[@]}");                               gcant "a call in a Herdr TUI pane" 'no terminal host here can start a session' "${GL[@]}"
 chk "9 and its line carries the command to run by hand" "$(ghas "$GBIN G57 --complete-at $T57 --here")" "1"
 GENV=();                                           gcant "a call from outside a terminal that names no label" 'no terminal host here can start a session'
+# Rex is a terminal host for one session's recap, not yet for a group's: a call from a pane of Rex that names
+# no label has named no place, as from outside a terminal. Taken for a host of its own, it would start a run.
+GENV=(REX_BLOCK=block:01a2530f-3688-7891-85ea-dc09a904ac64)
+gcant "a call in a pane of Rex that names no label" 'no terminal host here can start a session'
 GENV=(PATH="$ROOT/gclonly:$ROOT/gperl:$GTOOLS");   gcant "a call where there is no hc" 'no terminal host here can start a session' "${GL[@]}"
 GENV=(PATH="$ROOT/ghconly:$ROOT/gclonly:$GTOOLS"); gcant "a call with no perl to detach the run" 'perl is not on' "${GL[@]}"
 GENV=(PATH="$ROOT/ghconly:$ROOT/gperl:$GTOOLS");   gcant "a call with no claude on its PATH" 'claude is not on' "${GL[@]}"
@@ -3329,13 +3352,244 @@ chk "a name keeps its inner dot and its space" \
     "$(grep -c -x -F -e '- [[a.b]]' -e '- [[with space]]' -e '- [[x.y]]' "$F61")" "3"
 rm -rf "$MS61"
 
+echo "== 62. in Rex the recap reuses the pane it left, else opens a tab of its own =="
+# A pane of Rex is named by $REX_BLOCK, a full `block:` id that terminal_host admits by its form alone,
+# after both Herdr hosts. Rex is asked the Herdr app's question, whether the pane you left is back at its
+# shell's prompt, through `rex block call process`: the pane's root program is `child`, whatever holds
+# the terminal is `foreground` (measured on Rex 1.0.2: a zsh at its prompt reports itself as both, a
+# running job or claude holds the foreground). A tab started with no shell has its program as the root,
+# so free also needs the root to be a shell. Free, the recap is typed in with `rex send --submit`;
+# otherwise it opens in a tab of its own in the same Rex session: unfocused, with no shell, in the vault.
+# Every call takes --autostart=false. One stub rex answers from files and records every call:
+#   rex-state   the pane: free, busy, settles (busy twice, then free), mine (held by the caller's
+#               group), noshell (claude as the root), gone (exit 3), refuses (free, but a send fails)
+#   rex-win     a new tab: ok, gone (its Rex session, exit 3) or down (the server, exit 4)
+#   rex-status  the root record of program_status, for case 63; w-box, the box `rex capture` draws
+XB="$NH/xbin"; mkdir -p "$XB"
+cat > "$XB/rex" << 'XSTUB'
+#!/bin/bash
+printf '%s\n' "$*" >> "$HOME/rex-calls.log"
+[ "${1:-}" = "--autostart=false" ] && shift
+st=$(cat "$HOME/rex-state" 2>/dev/null)
+sh='{"pid":5555,"name":"zsh","argv0":"-zsh"}'
+cl='{"pid":45612,"name":"claude","argv0":"claude"}'
+proc(){ printf '{"child":%s,"foreground":%s%s,"last_exit":null}\n' "$1" "$2" "${3:+,\"ancestors\":$3}"; }
+gone(){ printf 'Error: block target "%s" not found\n' "$1" >&2; exit 3; }
+count(){ local n; n=$(cat "$HOME/$1" 2>/dev/null); n=$(( ${n:-0} + 1 )); printf '%s' "$n" > "$HOME/$1"; echo "$n"; }
+case "$1" in
+    block)
+        case "$2" in
+            inspect)
+                [ "$st" = gone ] && gone "$3"
+                printf '{"session_id":"session:01a2530f-0000-7000-8000-00000000005e","block":{"block_id":"%s"}}\n' "$3" ;;
+            call)
+                case "$*" in
+                    *" process")
+                        case "$st" in
+                            busy)    proc "$sh" "$cl" ;;
+                            settles) [ "$(count rex-gets)" -ge 3 ] && proc "$sh" "$sh" || proc "$sh" "$cl" ;;
+                            mine)    proc "$sh" "{\"pid\":$(ps -o pgid= -p $$ | tr -d ' '),\"name\":\"bash\"}" ;;
+                            noshell) proc '{"pid":5555,"name":"claude","argv0":"claude"}' '{"pid":5555,"name":"claude","argv0":"claude"}' ;;
+                            # macOS: the root is login, and the shell at its prompt the one ancestor below it.
+                            login)   proc '{"pid":5550,"name":"login"}' "$sh" '[{"pid":5550,"name":"login"}]' ;;
+                            # A shell the pane's shell runs, such as `bash` typed at the prompt.
+                            nested)  proc "$sh" '{"pid":6000,"name":"bash","argv0":"bash"}' "[$sh]" ;;
+                            gone)    gone x ;;
+                            *)       proc "$sh" "$sh" ;;
+                        esac ;;
+                    *" program_status")
+                        s=$(cat "$HOME/rex-status" 2>/dev/null)
+                        case "$s" in
+                            stepped)  [ "$(count rex-status-gets)" -le 2 ] && s=idle || s=working ;;
+                            settling) [ "$(count rex-status-gets)" -le 3 ] && s=working || s=idle ;;
+                        esac
+                        # A background task's record comes first, so only a reader of the root record passes.
+                        if [ -z "$s" ] || [ "$s" = none ]; then echo '{"records":[{"id":"bg/1","state":"working"}]}'
+                        else printf '{"records":[{"id":"bg/1","state":"working"},{"state":"%s","app":"claude-code"}]}\n' "$s"; fi ;;
+                esac ;;
+        esac ;;
+    send)
+        [ "$st" = refuses ] && gone x
+        case "$*" in *"--submit /exit") : > "$HOME/w-exited" ;; esac ;;
+    window)
+        case "$(cat "$HOME/rex-win" 2>/dev/null)" in
+            gone) echo 'Error: session target "x" not found' >&2; exit 3 ;;
+            down) echo 'Error: cannot reach the Rex server' >&2; exit 4 ;;
+        esac
+        printf '{"window_id":"window:01a2530f-0000-7000-8000-0000000000b2","block_ids":["block:01a2530f-0000-7000-8000-0000000000b3"],"revision":2}\n' ;;
+    capture)
+        echo "the recap is done"
+        [ "$(cat "$HOME/w-box" 2>/dev/null)" = menu ] && echo "  ❯ /exit        Exit the CLI"
+        case "$(cat "$HOME/w-box" 2>/dev/null)" in
+            empty|menu) printf '❯\302\240\n' ;;
+            *)          printf '❯\302\240go ahead: land it\n' ;;
+        esac
+        echo "  -- INSERT -- auto mode on" ;;
+esac
+exit 0
+XSTUB
+chmod +x "$XB/rex"
+XCALLS="$NH/rex-calls.log"; XPANE=block:01a2530f-0000-7000-8000-0000000000a1
+XRS=session:01a2530f-0000-7000-8000-00000000005e
+xset(){ printf '%s' "$1" > "$NH/rex-state"; printf '%s' "${2:-ok}" > "$NH/rex-win"; printf '0' > "$NH/rex-gets"
+    env HOME="$NH" "$RST" "$RSUBJ" clear --force >/dev/null 2>&1
+    env HOME="$NH" "$RST" "$RSUBJ" requested >/dev/null 2>&1
+    : > "$XCALLS"; : > "$HCALLS"; : > "$NH/herdr-calls.log"; : > "$NH/claude-calls.log"; : > "$RSUBJ/recap.log"; }
+# Both Herdr stubs stay on PATH behind rex, so a launcher that consulted either would be seen.
+xlaunch(){ env HOME="$NH" PATH="$XB:$AB:$NH/.local/bin:$PATH" HERDR_ENV= HERDR_PANE_ID= HC_TERMINAL_ID= \
+    REX_BLOCK="$XPANE" SECOND_BRAIN_PANE_WAIT_ATTEMPTS=2 "$@"; }
+xreads(){ grep -c -- "-b $XPANE process\$" "$XCALLS"; }
+th(){ env HOME="$NH" PATH="$XB:$AB:$NH/.local/bin:$PATH" HERDR_ENV= HERDR_PANE_ID= HC_TERMINAL_ID= REX_BLOCK= "$@" \
+    bash -c 'source "$1/skills/common/obsidian_helpers.sh"; terminal_host' _ "$PLUGIN"; }
+
+chk "X0 a full block id makes Rex the host"       "$(th REX_BLOCK="$XPANE")" "rex"
+chk "X0 the Herdr TUI comes first"                "$(th REX_BLOCK="$XPANE" HERDR_ENV=1 HERDR_PANE_ID=w9:pOLD)" "herdr-tui"
+chk "X0 and the Herdr app before Rex"             "$(th REX_BLOCK="$XPANE" HC_TERMINAL_ID=t9)" "herdr-app"
+chk "X0 only a full block id counts"              "$(th REX_BLOCK=block:w2)|$(th REX_BLOCK=01a2530f-0000-7000-8000-0000000000a1)|$(th REX_BLOCK='block:01a2530f-0000-7000-8000-0000000000a1;x')" "none|none|none"
+chk "X0 and Rex needs its binary"                 "$(th REX_BLOCK="$XPANE" PATH=/usr/bin:/bin)" "none"
+
+xset settles
+XOUT=$(xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" 2>&1)
+chk "X1 a free pane hosts the recap itself"       "$(grep -c -- "^--autostart=false send -s $XRS -b $XPANE --submit .*recap_child.sh" "$XCALLS")" "1"
+chk "X1 and no tab is opened"                     "$(grep -c ' window new ' "$XCALLS")" "0"
+chk "X1 it waits for claude to let go"            "$(xreads)" "3"
+chk "X1 a shell at its prompt keeps its own PATH" "$(grep ' send ' "$XCALLS" | grep -c 'PATH=')" "0"
+chk "X1 the markers travel inline"                "$(grep -c 'SECOND_BRAIN_RECAP_OF=' "$XCALLS")" "1"
+chk "X1 --auto prints nothing"                    "${XOUT:-empty}" "empty"
+chk "X1 and the reuse is logged"                  "$(grep -c "reusing pane $XPANE for recap-inv-recap-hook" "$RSUBJ/recap.log")" "1"
+chk "X1 the launcher records nothing"             "$(prop "$RSUBJ/session.md" recap_status)" "requested"
+chk "X1 no rex call may start a server"           "$(grep -vc '^--autostart=false ' "$XCALLS")" "0"
+chk "X1 and neither Herdr is consulted"           "$(grep -c '' "$NH/herdr-calls.log")|$(grep -c '' "$HCALLS")" "0|0"
+
+xset busy
+xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" >/dev/null 2>&1
+chk "X2 a busy pane gets a tab of its own"        "$(grep -c -- "^--autostart=false window new -s $XRS recap-inv-recap-hook --focus=false --shell none --cwd $NKB --json -- /bin/bash -c " "$XCALLS")" "1"
+chk "X2 nothing is sent to the busy pane"         "$(grep -c ' send ' "$XCALLS")" "0"
+chk "X2 it gives up waiting rather than queue"    "$(xreads)" "3"
+chk "X2 the markers travel inline"                "$(grep -c 'SECOND_BRAIN_RECAP_OF=' "$XCALLS")" "1"
+chk "X2 and so does the launcher's PATH"          "$(grep -c -- " -c PATH=$XB:$AB:$NH/.local/bin:.* SECOND_BRAIN_RECAP_OF=" "$XCALLS")" "1"
+chk "X2 never through the tab's environment"      "$(grep -c -- '--env' "$XCALLS")" "0"
+chk "X2 and the ending session's pid travels"     "$(grep -c 'SECOND_BRAIN_PARENT_PID=31337' "$XCALLS")" "1"
+chk "X2 and the tab is logged"                    "$(grep -c "started recap-inv-recap-hook in a new tab of Rex session $XRS (pane block:01a2530f-0000-7000-8000-0000000000b3)" "$RSUBJ/recap.log")" "1"
+chk "X2 the launcher records nothing"             "$(prop "$RSUBJ/session.md" recap_status)" "requested"
+
+xset noshell
+xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" >/dev/null 2>&1
+chk "X3 a claude that is its pane's root program is no prompt" "$(grep -c ' send ' "$XCALLS")" "0"
+chk "X3 so the recap gets a tab of its own"       "$(grep -c ' window new ' "$XCALLS")" "1"
+
+xset busy down
+XFOUT=$(xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" 2>&1); XFRC=$?
+chk "X4 a tab that will not open exits 0, silently" "$XFRC|${XFOUT:-empty}" "0|empty"
+chk "X4 and says why in the log"                  "$(grep -c "launcher failed: could not open a tab in Rex session $XRS: Rex's server did not answer (exit 4)" "$RSUBJ/recap.log")" "1"
+chk "X4 and leaves the subject requested"         "$(prop "$RSUBJ/session.md" recap_status)" "requested"
+xset busy gone
+xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" >/dev/null 2>&1
+chk "X4 a Rex session gone by then is named as gone" "$(grep -c "launcher failed: could not open a tab in Rex session $XRS: the Rex session is gone (exit 3)" "$RSUBJ/recap.log")" "1"
+
+xset mine
+xlaunch "$LAUNCH" --manual "$RSUBJ" >/dev/null 2>&1
+chk "X5 a prompt runs the recap inline"           "$(grep -c '^claude cwd=' "$NH/claude-calls.log")" "1"
+chk "X5 in the vault"                             "$(sed -n '1s/^claude cwd=\([^ ]*\) .*/\1/p' "$NH/claude-calls.log")" "$NKB"
+chk "X5 and rex is read, never told"              "$(grep -cE ' (send|window) ' "$XCALLS")" "0"
+
+xset busy
+XMOUT=$(xlaunch "$LAUNCH" --manual "$RSUBJ" 2>&1)
+chk "X6 a Claude session's Bash tool gets a tab"  "$(grep -c " window new -s $XRS recap-inv-recap-hook --focus=false " "$XCALLS")" "1"
+chk "X6 nothing runs inline"                      "$(grep -c '^claude cwd=' "$NH/claude-calls.log")" "0"
+chk "X6 it asks once and does not wait on a person" "$(xreads)" "1"
+chk "X6 and says where the recap went"            "$(printf '%s' "$XMOUT" | grep -c 'in a new tab of this Rex session')" "1"
+
+xset gone
+XGOUT=$(xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" 2>&1); XGRC=$?
+chk "X7 a gone pane exits 0 under --auto, silently" "$XGRC|${XGOUT:-empty}" "0|empty"
+chk "X7 it is not waited on"                      "$(xreads)" "1"
+chk "X7 and with no Rex session to open a tab in, it says so" "$(grep -c "launcher failed: pane $XPANE is gone, and with it the Rex session to open a tab in" "$RSUBJ/recap.log")" "1"
+chk "X7 and leaves the subject requested"         "$(prop "$RSUBJ/session.md" recap_status)" "requested"
+
+xset refuses
+XROUT=$(xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" 2>&1); XRRC=$?
+chk "X8 a refused hand-off exits 0, silently"     "$XRRC|${XROUT:-empty}" "0|empty"
+chk "X8 and says why in the log"                  "$(grep -c "launcher failed: could not start the recap in pane $XPANE" "$RSUBJ/recap.log")" "1"
+chk "X8 and leaves the subject requested"         "$(prop "$RSUBJ/session.md" recap_status)" "requested"
+
+xset login
+xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" >/dev/null 2>&1
+chk "X9 on macOS a shell under login at its prompt is free" "$(grep -c " send -s $XRS -b $XPANE --submit " "$XCALLS")|$(grep -c ' window new ' "$XCALLS")" "1|0"
+xset nested
+xlaunch CLAUDE_PID=31337 "$LAUNCH" --auto "$RSUBJ" >/dev/null 2>&1
+chk "X10 a shell the pane's shell runs is not its prompt" "$(grep -c ' send ' "$XCALLS")|$(grep -c ' window new ' "$XCALLS")" "0|1"
+
+echo "== 63. in Rex a done recap ends its own session through rex send, and nothing else does =="
+# The five steps of case 50 through rex, with the app's rule for the box: `rex capture` is read as plain
+# text, where a dim ghost and a typed line look the same, so only an exactly empty box takes /exit
+# (measured on Rex 1.0.2: an empty box reads as the pointer and a no-break space, the bytes hc returns).
+# The state is program_status's root record, the one with no id, which Claude Code keeps current; a
+# background task's record beside it is not the session's. /exit goes with `rex send --submit`, which
+# pastes it and presses Enter as one input.
+xwset(){ wset "$1" "$2" "$3"; printf '%s' "${4:-idle}" > "$NH/rex-status"; rm -f "$NH/rex-status-gets"
+    printf 'free' > "$NH/rex-state"; : > "$XCALLS"; : > "$HCALLS"; }
+xwatch(){ sleep "$1" & local kid=$!
+    env HOME="$NH" PATH="$XB:$AB:$WB:$PATH" HERDR_ENV= HERDR_PANE_ID= HC_TERMINAL_ID= REX_BLOCK="$XPANE" \
+        SECOND_BRAIN_RECAP_EXIT_POLL_S=1 SECOND_BRAIN_RECAP_EXIT_GRACE_MS=3000 SECOND_BRAIN_RECAP_EXIT_IDLE_MS=5000 \
+        "$PLUGIN/hooks/scripts/recap_exit_watch.sh" "$WSUBJ" "$XPANE" "$kid" >/dev/null 2>&1
+    kill "$kid" 2>/dev/null; wait "$kid" 2>/dev/null; }
+xexits(){ grep -c -- "^--autostart=false send -b $XPANE --submit /exit\$" "$XCALLS"; }
+
+xwset quiet empty done; xwatch 30
+chk "R1 a done, idle, unattended recap gets /exit" "$(xexits)" "1"
+chk "R1 and after a grace nobody broke"           "$(grep -c -- "-b $XPANE program_status\$" "$XCALLS" | awk '{print ($1 >= 3) ? "polled" : "not polled"}')" "polled"
+chk "R1 no rex call may start a server"           "$(grep -vc '^--autostart=false ' "$XCALLS")" "0"
+chk "R1 and the typing is logged first"           "$(grep -c "typing /exit into $XPANE: done, idle through the grace, prompt box empty" "$WLOG")" "1"
+chk "R1 and neither Herdr is asked"               "$(grep -c '' "$WCALLS")|$(grep -c '' "$HCALLS")" "0|0"
+
+xwset quiet text done; xwatch 30
+chk "R2 text in the box keeps the session open"   "$(xexits)" "0"
+chk "R2 and the log says a plain read cannot tell a ghost" "$(grep -c 'the prompt box holds text, typed or ghost text a plain read cannot tell apart' "$WLOG")" "1"
+
+xwset quiet menu done; xwatch 30
+chk "R3 the command menu's indented pointer is not the box" "$(xexits)" "1"
+
+xwset quiet empty done stepped; xwatch 30
+chk "R4 a turn started in the grace keeps the session" "$(xexits)" "0"
+chk "R4 and the log says a person stepped in"     "$(grep -c 'a person stepped in' "$WLOG")" "1"
+
+xwset quiet empty done working; xwatch 30
+chk "R5 a session still working after done is left alone" "$(xexits)" "0"
+chk "R5 and the log says it never went idle"      "$(grep -c 'did not go idle after done (Rex shows working)' "$WLOG")" "1"
+
+xwset quiet empty done settling; xwatch 30
+chk "R6 a turn still running when done lands is waited out" "$(xexits)" "1"
+
+xwset quiet empty done none; xwatch 30
+chk "R7 a session with no state in Rex is left alone" "$(xexits)" "0"
+chk "R7 and the log says what Rex showed"         "$(grep -c 'did not go idle after done (Rex shows none)' "$WLOG")" "1"
+
+xwset quiet empty requested; xwatch 3
+chk "R8 a recap that is not done gets nothing"    "$(xexits)" "0"
+chk "R8 and rex is never asked"                   "$(grep -c '' "$XCALLS")" "0"
+
+# The child starts the watcher in a pane of Rex, by the pane's own REX_BLOCK, and the watcher's /exit
+# reaches the stub claude of case 47 through the stub rex's `send`.
+xwset quiet empty requested; printf '100' > "$NH/w-claude-wait"
+env HOME="$NH" PATH="$XB:$AB:$WB:$PATH" HERDR_ENV= HERDR_PANE_ID= HC_TERMINAL_ID= REX_BLOCK="$XPANE" \
+    SECOND_BRAIN_RECAP_OF="$WSUBJ" SECOND_BRAIN_RECAP_NAME=recap-w62 SECOND_BRAIN_PLUGIN_ROOT="$PLUGIN" \
+    SECOND_BRAIN_RECAP_EXIT_POLL_S=1 SECOND_BRAIN_RECAP_EXIT_GRACE_MS=1000 SECOND_BRAIN_RECAP_EXIT_IDLE_MS=2000 \
+    bash "$PLUGIN/hooks/scripts/recap_child.sh" "$WSUBJ" >/dev/null 2>&1
+chk "R9 the child's watcher ended the session"    "$(grep -c '^exited-by-watcher$' "$NH/claude-calls.log")" "1"
+chk "R9 through rex send"                         "$(xexits)" "1"
+chk "R9 and the start line names the pane"        "$(grep -c "start pane=$XPANE " "$WLOG")" "1"
+chk "R9 the Rex recap turns Claude Code's own suggestions off" "$(grep -c -- '-n recap-w62 /second-brain:session-recap .* suggestions=false$' "$NH/claude-calls.log")" "1"
+chk "R9 and runs without debrief, whose ghost draft reads as text" "$(grep -c -F -- '--settings {"enabledPlugins":{"debrief@sundayhao-plugins":false}} -n recap-w62 /second-brain:session-recap' "$NH/claude-calls.log")" "1"
+chk "R9 and neither Herdr is asked"               "$(grep -c '' "$WCALLS")|$(grep -c '' "$HCALLS")" "0|0"
+
 # The tripwire once more, after the last case that could reach it: case 36 runs before the
-# ccfind cases and cases 48 to 51, the callers of herdr-app and hc.
+# ccfind cases and cases 48 to 51 and 62 to 63, the callers of herdr-app, hc and rex.
 if [ -s "$TRIPWIRE" ]; then
-    no "no case reached the real herdr, herdr-app or hc"
+    no "no case reached the real herdr, herdr-app, hc or rex"
     echo "         attempts:"; sed 's/^/           /' "$TRIPWIRE"
 else
-    ok "no case reached the real herdr, herdr-app or hc"
+    ok "no case reached the real herdr, herdr-app, hc or rex"
 fi
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

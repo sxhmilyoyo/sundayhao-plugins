@@ -79,10 +79,17 @@ an exempt session or a missed one.
 ## Terminal host
 
 The program that owns the terminal a session runs in, and that the plugin can ask to start a
-session, type into one or watch one: the Herdr TUI, the Herdr app, tmux, or none. A
-[[#Recap session]] runs where its terminal host puts it, in the pane a person just left or in a
-terminal of its own, and ends itself only where the host can type into it. The Herdr TUI and the
-Herdr app are different hosts, so "Herdr" alone names neither.
+session, type into one or watch one: the Herdr TUI, the Herdr app, Rex, or none. None is every
+terminal the plugin cannot ask, tmux and a bare terminal among them. A [[#Recap session]] runs
+where its terminal host puts it, in the pane a person just left or in a terminal of its own, and
+ends itself only where the host can type into it. The Herdr TUI and the Herdr app are different
+hosts, so "Herdr" alone names neither.
+
+## Rex session
+
+Rex's group of tabs, which Rex itself calls a session. Always qualified, because a session alone
+is a Claude Code session. What Rex calls a window is a tab here, and what it calls a block is a
+pane, the words the plugin uses on every [[#Terminal host]].
 
 ## Reflection
 

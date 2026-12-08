@@ -228,7 +228,7 @@ Set `auto_recap` and the plugin keeps track of which sessions still need one:
 |-------|----------------------------------|
 | `off` (default) | Nothing. No property is written and no notice appears |
 | `notify` | The session's note is stamped `recap_status: requested`, or `exempt` if the session was too small to hold knowledge. The next session you start shows what is waiting, with the command to run |
-| `on` | The same, and the recap starts itself: it runs in the pane you just left, if that pane is back at its shell prompt, and otherwise beside it, as a split pane in the Herdr TUI or as a worker listed in the agents sidebar in the Herdr app. Those two hosts only, and it needs the SessionEnd budget raised (see below); anywhere else it behaves as `notify` |
+| `on` | The same, and the recap starts itself: it runs in the pane you just left, if that pane is back at its shell prompt, and otherwise beside it, as a split pane in the Herdr TUI, as a worker listed in the agents sidebar in the Herdr app, or as a tab of its own in Rex. Those three hosts only, and it needs the SessionEnd budget raised (see below); anywhere else it behaves as `notify` |
 
 The notice is shown to **you**, not added to Claude's context, because it carries a command to run and
 because a recap belongs in its own session rather than in the middle of your work. It lists recaps that
@@ -336,13 +336,15 @@ it does mean `on` only fires reliably once the budget is raised.
 
 Once it fires, the recap runs **in the pane you just left**, which is normally sitting at its shell prompt
 by then, and the pane takes the recap's name. If you have already started something else there it runs
-beside it instead, so reuse never takes a pane out from under you: the Herdr TUI splits a pane for it, and
-the Herdr app, whose window is on another machine, starts it as a worker with no pane, listed in the window's
-agents sidebar and opened in peek from there (`hc attach <terminal>` reaches it too). You can watch it,
+beside it instead, so reuse never takes a pane out from under you: the Herdr TUI splits a pane for it, the
+Herdr app, whose window is on another machine, starts it as a worker with no pane, listed in the window's
+agents sidebar and opened in peek from there (`hc attach <terminal>` reaches it too), and
+[Rex](https://www.superlogical.com/rex/docs) opens it in a tab of its own in the same Rex session, left in the
+background so the tab in front stays in front, which closes itself when the recap ends. You can watch it,
 interrupt it, or close the pane; closing it marks the subject `failed` so the notice picks it up rather than
 leaving it looking like a recap still in flight. Once the recap is done and its session has sat idle for two
 minutes, the session ends itself with `/exit`, so a finished recap stops holding memory; type anything in the
-pane first and it stays yours. In the Herdr app the box is read as plain text, so the recap session starts
+pane first and it stays yours. In the Herdr app and in Rex the box is read as plain text, so the recap session starts
 with Claude Code's own prompt suggestions off and with the debrief plugin off for that session, since its
 `go ahead` draft is ghost text too; any text left in the box keeps the session open.
 

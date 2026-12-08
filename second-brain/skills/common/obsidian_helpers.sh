@@ -609,19 +609,24 @@ _hc_session_label_once() {
 
 # ── Terminal hosts ───────────────────────────────────────────────────────────────
 # Which terminal host owns this process's terminal (GLOSSARY.md), read from the variable
-# each host sets and never from which binaries are installed: this machine has both.
+# each host sets and never from which binaries are installed: this machine has all of them.
 #   herdr-tui   the Herdr TUI: HERDR_ENV=1, a pane id, and the herdr binary
 #   herdr-app   the Herdr app: an hc terminal (HC_TERMINAL_ID) and the hc binary; the
 #               window lives on another machine, so panes are never split from here
+#   rex         Rex: a pane named by REX_BLOCK in its full form, and the rex binary
 #   none        anything else: tmux, a bare terminal, a detached process
 # The TUI is tested first. A TUI pane opened inside an hc terminal carries both sets of
-# variables, and the host that owns the pane is the TUI.
+# variables, and the host that owns the pane is the TUI. Rex comes after both Herdr hosts, the
+# order in which the ticket dispatcher reads a caller's backend, and REX_BLOCK counts by its form
+# alone, with no call to Rex to check it.
 # Returns: one word on stdout; always 0
 terminal_host() {
     if [ "${HERDR_ENV:-}" = "1" ] && [ -n "${HERDR_PANE_ID:-}" ] && [ -x "$(herdr_bin)" ]; then
         echo herdr-tui
     elif [ -n "${HC_TERMINAL_ID:-}" ] && [ -x "$(hc_bin)" ]; then
         echo herdr-app
+    elif rex_block_valid "${REX_BLOCK:-}" && [ -x "$(rex_bin)" ]; then
+        echo rex
     else
         echo none
     fi
@@ -631,6 +636,20 @@ terminal_host() {
 # Hooks may run with a minimal PATH; both binaries install to ~/.local/bin.
 herdr_bin() { command -v herdr 2>/dev/null || echo "$HOME/.local/bin/herdr"; }
 hc_bin() { command -v hc 2>/dev/null || echo "$HOME/.local/bin/hc"; }
+# Rex installs there too, and names its folder in each of its panes as REX_BIN_DIR.
+rex_bin() { command -v rex 2>/dev/null || echo "${REX_BIN_DIR:-$HOME/.local/bin}/rex"; }
+
+# Is this a pane of Rex in the full form Rex gives REX_BLOCK, `block:` and a UUID? Nothing shorter
+# counts, so a stray or hand-made value never makes Rex the host. Globs, not a regex, so the
+# helpers keep loading under zsh.
+# Args: $1=candidate
+rex_block_valid() {
+    case "$1" in
+        block:*[!0-9a-f-]*) return 1 ;;
+        block:????????-????-????-????-????????????) return 0 ;;
+    esac
+    return 1
+}
 
 # Is an hc terminal free, that is, sitting at its own shell prompt? `hc get` reports the
 # terminal's root program as `pid` and whatever holds the foreground as `foreground.pid`.
@@ -982,6 +1001,8 @@ export -f _hc_session_label_once
 export -f terminal_host
 export -f herdr_bin
 export -f hc_bin
+export -f rex_bin
+export -f rex_block_valid
 export -f hc_terminal_state
 export -f recap_group_key_valid
 export -f recap_group_state_dir

@@ -63,6 +63,9 @@ CMD=$(printf 'SECOND_BRAIN_DELEGATED_BY=%q SECOND_BRAIN_DELEGATED_BY_NAME=%q cla
 
 HERDR_BIN=$(herdr_bin)
 HOST=$(terminal_host)
+# Rex is a terminal host for the recap launcher, not yet for a delegate: from a pane of Rex
+# the delegate is handed over as a command, as from any terminal no host owns.
+[ "$HOST" = "rex" ] && HOST=none
 
 # Without a terminal host there is no pane to open, so hand the command over instead of
 # guessing at a terminal. The delegate is identical either way.

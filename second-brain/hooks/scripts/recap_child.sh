@@ -172,7 +172,7 @@ fi
 fi  # a recap of one subject
 
 printf '%s start pane=%s name=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "${HERDR_PANE_ID:-${HC_TERMINAL_ID:-none}}" "${SECOND_BRAIN_RECAP_NAME:-unnamed}" >> "$LOG" 2>/dev/null || true
+    "${HERDR_PANE_ID:-${HC_TERMINAL_ID:-${REX_BLOCK:-none}}}" "${SECOND_BRAIN_RECAP_NAME:-unnamed}" >> "$LOG" 2>/dev/null || true
 
 # A group's run waits for this process and then settles what it left, and the group command asks
 # whether the run's session is alive. Both go by this record: the pid, and when it started, since a
@@ -195,13 +195,15 @@ fi
 
 # A recap session ends itself once the recap is done, unless a person has stepped in
 # (ADR-0010). The exit watcher types /exit through the terminal host that owns this
-# terminal, the Herdr TUI by pane id or the Herdr app by hc terminal id (ADR-0011), so it
-# starts only where there is one; anywhere else the session stays open as it always has.
+# terminal, the Herdr TUI by pane id, the Herdr app by hc terminal id (ADR-0011) or Rex by
+# its pane's full id, so it starts only where there is one; anywhere else the session stays
+# open as it always has.
 # Its stdio stays off the pane's TTY, where it would draw over the recap or take its keys.
 RECAP_HOST=$(terminal_host)
 case "$RECAP_HOST" in
     herdr-tui) WATCH_TERMINAL="$HERDR_PANE_ID" ;;
     herdr-app) WATCH_TERMINAL="$HC_TERMINAL_ID" ;;
+    rex)       WATCH_TERMINAL="$REX_BLOCK" ;;
     *)         WATCH_TERMINAL="" ;;
 esac
 if [ -n "$WATCH_TERMINAL" ]; then
@@ -213,19 +215,24 @@ fi
 
 # Interactive and in the foreground, on this pane's TTY, so a person can watch it and
 # step in. The trap runs when it exits, or when the pane is closed under it.
-# Under the Herdr app the exit watcher reads the prompt box as plain text (ADR-0011), so Claude
-# Code's own ghost suggestions would read as typed text there and keep a finished recap open.
+# Under the Herdr app (ADR-0011) and in Rex the exit watcher reads the prompt box as plain text,
+# so Claude Code's own ghost suggestions would read as typed text there and keep a finished
+# recap open.
 # The variable rather than the promptSuggestionEnabled key: the variable wins over the key, on
 # a third-party provider it is the only switch that turns suggestions on at all, and set here it
 # holds for this process whatever the shell exported.
 # The debrief plugin's go-ahead draft is ghost text as well, and that variable does not reach a
 # plugin's offer: measured 2026-11-04, a draft offered after the recap's first turn was still in
-# the box after its last turn and held the done recap open. So the app's recap also runs with
-# debrief off, for this session only. The override names that one plugin: second-brain's hooks
-# stay on (ADR-0003), which is what registers this session.
-[ "$RECAP_HOST" = herdr-app ] && export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+# the box after its last turn and held the done recap open. So a recap read as plain text also
+# runs with debrief off, for this session only. The override names that one plugin:
+# second-brain's hooks stay on (ADR-0003), which is what registers this session.
 SETTINGS=()
-[ "$RECAP_HOST" = herdr-app ] && SETTINGS=(--settings '{"enabledPlugins":{"debrief@sundayhao-plugins":false}}')
+case "$RECAP_HOST" in
+    herdr-app|rex)
+        export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false
+        SETTINGS=(--settings '{"enabledPlugins":{"debrief@sundayhao-plugins":false}}')
+        ;;
+esac
 PROMPT="/second-brain:session-recap $SUBJECT"
 [ -z "$GROUP_KEY" ] || PROMPT="/second-brain:session-recap --group $GROUP_KEY"
 if [ -n "${SECOND_BRAIN_RECAP_NAME:-}" ]; then

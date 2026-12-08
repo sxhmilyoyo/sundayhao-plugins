@@ -13,7 +13,8 @@
 # Two ways in, one path per terminal host (GLOSSARY.md: Terminal host):
 #
 #   --manual <folder>   a person asking for a recap or a retry. Talks to the terminal:
-#                       opens a pane under Herdr, prints a paste-able command elsewhere.
+#                       opens a pane under Herdr or a tab in Rex, prints a paste-able
+#                       command elsewhere.
 #   --auto <folder>     the SessionEnd hook, when auto_recap is `on`. Has no terminal to
 #                       talk to, so everything it would say goes to the subject's
 #                       recap.log, and without a terminal host it does nothing at all:
@@ -21,8 +22,9 @@
 #                       covers it.
 #
 # Under the Herdr TUI the pane is driven with `herdr`; under the Herdr app, with `hc`
-# (ADR-0011). The rule is the same in both: run where the shell is free, otherwise beside
-# it, which under the app means a worker with no pane.
+# (ADR-0011); in Rex, with `rex`. The rule is the same in all three: run where the shell is
+# free, otherwise beside it, which under the app means a worker with no pane and in Rex a
+# tab of its own.
 #
 # There is deliberately no project precondition. The recap is where the domain for
 # work in an unmapped directory is decided, so refusing to launch without one would
@@ -44,8 +46,8 @@ usage() {
 Usage: recap_launcher.sh --manual <subject_session_folder>
        recap_launcher.sh --auto   <subject_session_folder>
 
-Starts a recap of that session in a session of its own. Under the Herdr TUI or
-the Herdr app it runs in the pane you left, or beside it; anywhere else --manual
+Starts a recap of that session in a session of its own. Under the Herdr TUI, the
+Herdr app or Rex it runs in the pane you left, or beside it; anywhere else --manual
 prints the command to paste into a terminal and --auto does nothing, leaving the
 start-of-session notice to ask.
 USAGE
@@ -152,7 +154,7 @@ if [ "$HOST" = "none" ]; then
         exit 0
     fi
     KB_PATH=$(get_kb_path 2>/dev/null) || KB_PATH=""
-    echo "Not running under the Herdr TUI or the Herdr app. Run this in a new terminal:"
+    echo "Not running under the Herdr TUI, the Herdr app or Rex. Run this in a new terminal:"
     echo ""
     [ -n "$KB_PATH" ] && echo "  cd $(printf '%q' "$KB_PATH") && $CMD" || echo "  $CMD"
     exit 0
@@ -257,6 +259,127 @@ if [ "$HOST" = "herdr-app" ]; then
     else
         echo "Recapping $(basename "$SUBJECT") as $NAME in hc terminal $WORKER"
         echo "  it has no pane: open it from the Herdr app's agents sidebar, or hc attach $WORKER"
+    fi
+    exit 0
+fi
+
+# ── Rex: the same rule, through rex ──────────────────────────────────────────────
+# A pane of Rex is $REX_BLOCK, and Rex answers the app's question the same way: `rex block
+# call process` names the pane's root program `child` and whatever holds the terminal
+# `foreground`, and a shell at its prompt is both (measured on Rex 1.0.2: a zsh at its prompt
+# reports itself twice; a running job, or claude, holds the foreground). Two answers are Rex's
+# own. A tab can start its program with no shell, as the tab below does, and then a claude is
+# the root and the foreground at once. And on macOS a login shell runs under login, which Rex
+# reports as the root, with the shell in the foreground and login its one ancestor. So free is a
+# shell in the foreground with nothing but login between it and the pane's root.
+#
+# Free, the recap is typed into that shell with `rex send --submit`, which pastes the text and
+# presses Enter as one input. Busy or gone, it opens in a tab of its own in the same Rex
+# session: unfocused, so the tab in front stays in front; with no shell, so nothing a login
+# shell's startup does runs first, and the tab closes itself when the recap types /exit; in
+# the vault, for the reason the TUI split gives it. The markers and this launcher's PATH travel
+# inline on its command, as for the app's worker: the tab gets the Rex server's environment and
+# nothing of ours.
+#
+# Every call takes --autostart=false, so a Rex server that is down is an error here (exit 4),
+# never a server that a hook started; a pane or a Rex session that is gone exits 3. And each
+# call names its Rex session, because without -s Rex looks for a pane only in the caller's.
+if [ "$HOST" = "rex" ]; then
+    REX_BIN=$(rex_bin)
+    rexq() { "$REX_BIN" --autostart=false "$@"; }
+    # A failure under --manual hands the person the command, as the other two hosts do.
+    rex_fail() {
+        [ "$MODE" = "auto" ] && fail "$1"
+        printf 'recap_launcher.sh: %s\n' "$1" >&2
+        echo "Run this in a new terminal instead:" >&2
+        echo "  cd $(printf '%q' "$KB_PATH") && $CMD" >&2
+        exit 2
+    }
+    # Read first, while the pane is sure to be there: under --auto this process descends from
+    # the ending session's claude, which still holds it. The tab below needs it once the pane
+    # has gone, which is when a person closed the tab they left.
+    REX_SESSION_ID=$(rexq block inspect "$REX_BLOCK" --json 2>/dev/null \
+        | jq -r '.session_id // empty' 2>/dev/null)
+    rex_pane_state() {   # free | busy | gone
+        local out child cname fg fname nanc anc0 want
+        out=$(rexq block call ${REX_SESSION_ID:+-s "$REX_SESSION_ID"} -b "$REX_BLOCK" process 2>/dev/null) \
+            || { printf 'gone\n'; return; }
+        { IFS= read -r child; IFS= read -r cname; IFS= read -r fg; IFS= read -r fname
+          IFS= read -r nanc; IFS= read -r anc0; } < <(printf '%s' "$out" | jq -r '
+            .child.pid // "", .child.name // "", .foreground.pid // "", .foreground.name // "",
+            ((.ancestors // []) | length), ((.ancestors // [])[0].pid // "")' 2>/dev/null)
+        [ -n "$child" ] || { printf 'gone\n'; return; }
+        # --manual runs IN that pane, so free is our own group holding it, as under the TUI.
+        if [ "$MODE" = "manual" ]; then
+            want=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+            if [ -n "$want" ] && [ "$fg" = "$want" ]; then printf 'free\n'; else printf 'busy\n'; fi
+            return
+        fi
+        case "$fname" in
+            bash|zsh|sh|dash|fish|ksh|mksh|tcsh|csh) ;;
+            *) printf 'busy\n'; return ;;
+        esac
+        if [ "$fg" = "$child" ] || { [ "$cname" = login ] && [ "$nanc" = 1 ] && [ "$anc0" = "$child" ]; }; then
+            printf 'free\n'
+        else
+            printf 'busy\n'
+        fi
+    }
+    STATE=$(rex_pane_state)
+    if [ "$MODE" = "auto" ]; then
+        # The other hosts' bounded wait, for their reason: the ending session's claude still
+        # holds the pane on the first read. Validated, like theirs.
+        ATTEMPTS="${SECOND_BRAIN_PANE_WAIT_ATTEMPTS:-20}"
+        case "$ATTEMPTS" in ''|*[!0-9]*) ATTEMPTS=20 ;; esac
+        i=0
+        while [ "$STATE" = "busy" ] && [ "$i" -lt "$ATTEMPTS" ]; do
+            sleep 0.5
+            i=$(( i + 1 ))
+            STATE=$(rex_pane_state)
+        done
+    fi
+    if [ "$STATE" = "free" ]; then
+        if [ "$MODE" = "auto" ]; then
+            # A line typed but not entered reads as free here as on the other hosts, and is left
+            # alone for their reason: the shell reports a command it cannot find, the subject
+            # stays `requested` and the notice offers it.
+            if ! rexq send ${REX_SESSION_ID:+-s "$REX_SESSION_ID"} -b "$REX_BLOCK" --submit "$CMD" >/dev/null 2>&1; then
+                fail "could not start the recap in pane $REX_BLOCK"
+            fi
+            say "reusing pane $REX_BLOCK for $NAME"
+            exit 0
+        fi
+        # --manual at a prompt: become the recap, exactly as under the TUI.
+        echo "Recapping $(basename "$SUBJECT") as $NAME in this pane"
+        export SECOND_BRAIN_RECAP_OF="$SUBJECT"
+        export SECOND_BRAIN_RECAP_NAME="$NAME"
+        export SECOND_BRAIN_PARENT_PID="$PARENT_PID"
+        export SECOND_BRAIN_PLUGIN_ROOT="$PLUGIN_ROOT"
+        exec bash "$CHILD" "$SUBJECT"
+    fi
+    [ -n "$REX_SESSION_ID" ] \
+        || rex_fail "pane $REX_BLOCK is gone, and with it the Rex session to open a tab in"
+    # Started by this bash's own path: with no shell there is no PATH lookup to rely on.
+    TAB_CMD=$(printf 'PATH=%q %s' "$PATH" "$CMD")
+    TAB_ERR="${TMPDIR:-/tmp}/recap-launcher-$$.err"
+    TAB_JSON=$(rexq window new -s "$REX_SESSION_ID" "$NAME" --focus=false --shell none \
+        --cwd "$KB_PATH" --json -- "$BASH" -c "$TAB_CMD" 2>"$TAB_ERR")
+    TAB_RC=$?
+    NEW_PANE=$(printf '%s' "$TAB_JSON" | jq -r '.block_ids[0] // empty' 2>/dev/null)
+    if [ -z "$NEW_PANE" ]; then
+        case "$TAB_RC" in
+            3) WHY="the Rex session is gone (exit 3)" ;;
+            4) WHY="Rex's server did not answer (exit 4)" ;;
+            *) WHY="rex said: $TAB_JSON $(cat "$TAB_ERR" 2>/dev/null) (exit $TAB_RC)" ;;
+        esac
+        rm -f "$TAB_ERR"
+        rex_fail "could not open a tab in Rex session $REX_SESSION_ID: $WHY"
+    fi
+    rm -f "$TAB_ERR"
+    if [ "$MODE" = "auto" ]; then
+        say "started $NAME in a new tab of Rex session $REX_SESSION_ID (pane $NEW_PANE)"
+    else
+        echo "Recapping $(basename "$SUBJECT") as $NAME in a new tab of this Rex session (pane $NEW_PANE)"
     fi
     exit 0
 fi

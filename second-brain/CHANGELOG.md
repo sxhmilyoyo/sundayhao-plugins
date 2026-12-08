@@ -7,6 +7,28 @@ For skill-specific changes, see the CHANGELOG.md in each skill's directory.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.28.0] - 2026-12-08
+
+### Added
+- **The automatic recap starts in Rex.** [Rex](https://www.superlogical.com/rex/docs) is the third terminal host,
+  after the Herdr TUI and the Herdr app. A pane of Rex is named by `REX_BLOCK`, and the plugin admits it only in
+  its full `block:` form. Before this, `terminal_host` answered `none` in Rex, so `auto_recap: on` left every
+  subject `requested` for the notice. Now the end hook's recap runs by the rule of the other two hosts. If the pane
+  you left is back at its shell prompt, the recap is typed into it with `rex send --submit`. Otherwise it opens in
+  a tab of its own in the same Rex session. The tab is unfocused, has no shell and runs in the vault, and it closes
+  itself when the recap ends. Free means a shell holds the pane's foreground and is the pane's root program, or
+  runs under `login` alone as on macOS. A tab whose root is `claude`, or a shell started from the prompt, is busy.
+  `recap_launcher.sh --manual` works in Rex too, so the notice's command does. Every `rex` call passes
+  `--autostart=false`, so a Rex server that is down is logged as such and never started by a hook.
+- **A recap in Rex ends itself.** The exit watcher runs the Herdr app's five steps through `rex`: the subject is
+  `done`, the session's own state in `program_status` goes idle, a grace passes with no new turn, the prompt box
+  read with `rex capture` is exactly empty, and then `/exit` goes in with `rex send --submit`. `rex capture` is
+  plain text, so the Rex recap runs with Claude Code's suggestions and the debrief plugin off, as the app's does.
+- Delegates and group recaps do not use Rex yet: from a pane of Rex they behave as from a terminal no host owns.
+  The glossary names tmux under `none` rather than as a host, and adds "Rex session" for Rex's group of tabs.
+- The hook regression suite clears every `REX_` variable, keeps a tripwire `rex` on PATH, and adds cases 62
+  (placement in Rex) and 63 (the Rex exit watcher).
+
 ## [2.27.2] - 2026-12-07
 
 ### Fixed

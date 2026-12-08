@@ -4,8 +4,9 @@
 #   recap_exit_watch.sh <subject_session_folder> <terminal> <recap_child_pid>
 #   recap_exit_watch.sh --group <group_state_folder> <terminal> <recap_child_pid>
 #
-# <terminal> is the Herdr TUI pane id or the Herdr app's hc terminal id, whichever host
-# owns the recap's terminal; the host is read from the environment (terminal_host).
+# <terminal> is the Herdr TUI pane id, the Herdr app's hc terminal id or Rex's full pane id,
+# whichever host owns the recap's terminal; the host is read from the environment
+# (terminal_host).
 # With --group the recap is a group's (ADR-0013): done means every member its run claimed
 # is done, and the log is the recap.log of the group's state folder.
 # Started in the background by recap_child.sh, and only under a terminal host, never by hand. A recap
@@ -25,6 +26,12 @@
 # send wraps what it pastes in hc's <hc> tag for a program that reports status, so the
 # session would receive a prompt, not a command (measured 2026-11-03).
 #
+# In Rex the app's five steps run through rex. `rex capture` is plain text too, so the box
+# rule is the app's: exactly empty, or the session stays open. The session's state is read
+# from `rex block call program_status` and polled, and /exit goes in with `rex send
+# --submit`, which adds nothing to what it types (measured 2026-12-07: /exit sent that way
+# ended a Claude session and closed its tab).
+#
 # Exit: 0 always, once running; 2 usage.
 
 GROUP=""
@@ -43,6 +50,7 @@ source "$PLUGIN_ROOT/skills/common/obsidian_helpers.sh"
 LOG="$SUBJECT/recap.log"
 HERDR_BIN=$(herdr_bin)
 HC_BIN=$(hc_bin)
+REX_BIN=$(rex_bin)
 HOST=$(terminal_host)
 
 log() {
@@ -212,6 +220,64 @@ if [ "$HOST" = "herdr-app" ]; then
     log "typing /exit into $PANE as key presses: done, idle through the grace, prompt box empty"
     if ! bg "$HC_BIN" keys "$PANE" / e x i t enter > "$OUT" 2>&1; then
         log "left open: hc refused the /exit ($(hc_error))"
+    fi
+    exit 0
+fi
+
+if [ "$HOST" = "rex" ]; then
+    # --autostart=false, as in the launcher: a Rex server that is down is an answer, never a
+    # server this watcher started. No -s: this process runs in the pane it watches.
+    rexq() { "$REX_BIN" --autostart=false "$@"; }
+    # The pane's program's own state is the record with no id; the others are its background
+    # work, which can read working while the session sits idle at its box.
+    rex_state() {
+        local s
+        s=$(rexq block call -b "$PANE" program_status 2>/dev/null \
+            | jq -r '[.records[]? | select(.id == null) | .state][0] // empty' 2>/dev/null)
+        printf '%s\n' "${s:-none}"
+    }
+    # 2. The session has finished its turn, within the TUI's bound. Rex has no wait for a
+    # state, so it is polled.
+    DEADLINE=$(( $(date +%s) + IDLE_MS / 1000 ))
+    S=$(rex_state)
+    while { [ "$S" = working ] || [ "$S" = blocked ]; } && [ "$(date +%s)" -lt "$DEADLINE" ]; do
+        bg sleep "$POLL_S"
+        child_alive || exit 0
+        S=$(rex_state)
+    done
+    case "$S" in
+        idle|done) ;;
+        *) log "left open: the session did not go idle after done (Rex shows $S)"; exit 0 ;;
+    esac
+    # 3. Nobody steps in: a turn started in the grace makes the session a person's.
+    END=$(( $(date +%s) + GRACE_MS / 1000 ))
+    while [ "$(date +%s)" -lt "$END" ]; do
+        bg sleep "$POLL_S"
+        child_alive || exit 0
+        S=$(rex_state)
+        case "$S" in
+            idle|done) ;;
+            working|blocked) log "left open: the session went back to work within the grace, so a person stepped in"; exit 0 ;;
+            *) log "left open: Rex stopped showing the session ($S)"; exit 0 ;;
+        esac
+    done
+    # 4. The box is exactly empty, by the app's rule and for its reason. Rex reads an empty
+    # box back as the app does, the pointer and a no-break space (measured 2026-12-07).
+    EMPTY_BOX="❯$(printf '\302\240')"
+    BOXLINE=$(rexq capture -b "$PANE" --trim 2>/dev/null | sed 's/[[:space:]]*$//' | grep '^❯' | tail -1)
+    case "$BOXLINE" in
+        '')  log "left open: Rex shows no prompt box"; exit 0 ;;
+        '❯'|"$EMPTY_BOX") ;;
+        *)   log "left open: the prompt box holds text, typed or ghost text a plain read cannot tell apart"; exit 0 ;;
+    esac
+    if [ "$(status)" != "done" ]; then
+        log "left open: the subject is $(status) now, not done"
+        exit 0
+    fi
+    # 5. Logged before typing, for the reason the TUI path gives.
+    log "typing /exit into $PANE: done, idle through the grace, prompt box empty"
+    if ! bg rexq send -b "$PANE" --submit /exit > "$OUT" 2>&1; then
+        log "left open: Rex refused the /exit ($(head -c 200 "$OUT" 2>/dev/null))"
     fi
     exit 0
 fi

@@ -40,9 +40,15 @@ _Avoid_: session metadata, derived metadata, model-derived fields, tags and summ
 
 **Terminal host**:
 The program that owns the terminal a session runs in and that the plugin can ask to start a session, type
-into one or watch one: the Herdr TUI, the Herdr app, tmux, or none. The Herdr TUI and the Herdr app are
-different hosts, so "Herdr" alone names neither.
-_Avoid_: multiplexer, terminal manager, Herdr (unqualified)
+into one or watch one: the Herdr TUI, the Herdr app, Rex, or none. None is every terminal the plugin cannot
+ask, tmux and a bare terminal among them. The Herdr TUI and the Herdr app are different hosts, so "Herdr"
+alone names neither.
+_Avoid_: multiplexer, terminal manager, Herdr (unqualified), tmux (as a host)
+
+**Rex session**:
+Rex's group of tabs, which Rex itself calls a session. Always qualified, because a session alone is a
+Claude Code session.
+_Avoid_: session (unqualified), Rex window (for a tab)
 
 ### Session lineage
 
